@@ -148,7 +148,9 @@ class WorkRunner:
         self._resume_claim_ttl = resume_claim_ttl
         self._lease_owner = f"{os.getpid()}:{uuid4()}"
         self._approvals = ApprovalManager(recorder=self._rec, actor_authority=actor_authority)
-        self._reconciliation = ReconciliationService(recorder=self._rec, authority=actor_authority)
+        self._reconciliation = ReconciliationService(
+            recorder=self._rec, authority=actor_authority, registry=registry
+        )
         self._driving: set[UUID] = set()
         self._driving_lock = threading.Lock()
 

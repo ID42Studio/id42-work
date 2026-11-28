@@ -18,6 +18,7 @@ import reconcile_host
 from id42_work import ExecutionStatus
 from id42_work.approvals.console import ApprovalConsole
 from id42_work.exceptions import WorkError
+from id42_work.journal import JournalStatus
 from id42_work.reconciliation.console import ReconciliationConsole
 from id42_work.web.app import _json_result, _too_large, _uuid, create_app
 from id42_work.web.auth import (
@@ -142,6 +143,54 @@ def test_reconcile_not_applied_abandon_and_bad_result() -> None:
     assert "Recorded abandon" in abandoned.text
     closed = client.get(f"/reconcile/{execution_id}/{action_id}")
     assert "no longer uncertain" in closed.text
+
+
+def test_reconcile_applied_rejects_a_result_that_does_not_match_the_output() -> None:
+    reconcile_host.reset()
+    execution_id, action_id = asyncio.run(_uncertain("web-shape"))
+    client = app_client(reconcile_host.server())
+    token = signed_in(client)
+    target = f"/reconcile/{execution_id}/{action_id}"
+
+    def post(result: str):
+        return client.post(
+            f"{target}/applied",
+            data={"csrf": token, "reason": "seen in the ledger", "result": result},
+            headers={"origin": ORIGIN},
+            follow_redirects=True,
+        )
+
+    shaped = post('{"note": "secret-shape"}')
+    assert shaped.status_code == 200
+    assert "NoteOutput" in shaped.text
+    assert "stored" in shaped.text
+    assert "Field required" in shaped.text
+    assert "secret-shape" not in shaped.text
+    assert "Mark applied" in shaped.text
+    assert "Recorded applied" not in shaped.text
+    wrong = post('"secret-shape"')
+    assert wrong.status_code == 200
+    assert "NoteOutput" in wrong.text
+    assert "secret-shape" not in wrong.text
+    assert "Mark applied" in wrong.text
+
+    async def state() -> tuple[str, str, bool]:
+        hosted = reconcile_host.server()
+        eid = UUID(execution_id)
+        execution = await hosted.runner.get(eid)
+        assert execution is not None
+        journal = {item.action_id: item for item in await hosted.runner.journal(eid)}
+        return (
+            journal[action_id].status.value,
+            execution.status.value,
+            execution.requires_reconciliation,
+        )
+
+    assert asyncio.run(state()) == (JournalStatus.UNCERTAIN.value, "FAILED", True)
+    recorded = post('{"stored": true}')
+    assert "Recorded applied" in recorded.text
+    assert "no longer uncertain" in recorded.text
+    assert asyncio.run(state()) == (JournalStatus.SUCCEEDED.value, "FAILED", True)
 
 
 def test_reconcile_resume_failure_keeps_the_decision() -> None:

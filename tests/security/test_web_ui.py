@@ -249,7 +249,7 @@ def test_reconcile_seals_only_the_reconcile_grant(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(ActorAuthority, "issue", spy)
     client = app_client(reconcile_host.server())
     token = signed_in(client)
-    outcome = '{"ledger":"hidden-outcome"}'
+    outcome = '{"stored": true, "ledger": "hidden-outcome"}'
     page = client.post(
         f"/reconcile/{execution_id}/{action_id}/applied",
         data={"csrf": token, "reason": "seen in the ledger", "result": outcome},

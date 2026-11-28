@@ -86,7 +86,11 @@ async def test_a_second_decision_does_not_write_again() -> None:
     env, execution_id, action_id = await _uncertain()
     console = _console(env)
     await console.mark_applied(
-        execution_id, action_id, actor_id="operator", reason="confirmed", result={"ok": True}
+        execution_id,
+        action_id,
+        actor_id="operator",
+        reason="confirmed",
+        result={"invoice_number": "INV-1001", "supplier_id": "SUP-001", "status": "prepared"},
     )
     before = await env.runner.evidence(execution_id)
     with pytest.raises(ReconciliationError, match="not UNCERTAIN"):
@@ -94,3 +98,25 @@ async def test_a_second_decision_does_not_write_again() -> None:
             execution_id, action_id, actor_id="operator", reason="again", result={"ok": False}
         )
     assert await env.runner.evidence(execution_id) == before
+
+
+async def test_a_mismatched_applied_result_is_not_stored() -> None:
+    env, execution_id, action_id = await _uncertain()
+    before_evidence = await env.runner.evidence(execution_id)
+    before_journal = await env.runner.journal(execution_id)
+    with pytest.raises(ReconciliationError, match="InvoiceOutput") as raised:
+        await _console(env).mark_applied(
+            execution_id,
+            action_id,
+            actor_id="operator",
+            reason="confirmed",
+            result={"token": "secret-shape"},
+        )
+    assert "secret-shape" not in str(raised.value)
+    assert "Field required" in str(raised.value)
+    assert await env.runner.evidence(execution_id) == before_evidence
+    assert await env.runner.journal(execution_id) == before_journal
+    execution = await env.runner.get(execution_id)
+    assert execution is not None
+    assert execution.status.value == "FAILED"
+    assert execution.requires_reconciliation

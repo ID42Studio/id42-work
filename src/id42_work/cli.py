@@ -152,7 +152,11 @@ def _add_reconcile(
         parents=[factory, target, actor, resume],
         help="The effect happened. Record the outcome and allow replay",
     )
-    applied.add_argument("--result", required=True, help="JSON outcome confirmed for the call")
+    applied.add_argument(
+        "--result",
+        required=True,
+        help="JSON outcome for the call. It must match the work's output model",
+    )
     applied.set_defaults(handler=_reconcile)
     not_applied = sub.add_parser(
         "not-applied",

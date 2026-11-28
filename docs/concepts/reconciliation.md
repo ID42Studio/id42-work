@@ -59,7 +59,7 @@ await console.mark_applied(
     action_id,
     actor_id="id42-operator",
     reason="the invoice is in the ledger",
-    result={"move_id": 77},
+    result={"invoice_number": "INV-1001", "supplier_id": "SUP-001", "status": "posted"},
     resume=True,
 )
 await console.mark_not_applied(
@@ -68,8 +68,13 @@ await console.mark_not_applied(
 await console.abandon(execution_id, action_id, actor_id="id42-operator", reason="cannot be known")
 ```
 
-- **applied** journals `SUCCEEDED` with the outcome the operator supplies. JSON
-  null is a supplied outcome. Resume replays it.
+- **applied** journals `SUCCEEDED` with the outcome the operator supplies.
+  That outcome is checked against the work's `output_schema` before anything is
+  recorded. The model is the same Pydantic type a normal result uses, loaded
+  through the storage codec (`module:qualname`). A mismatch names each problem
+  (location and reason, not the supplied value) and leaves the call `UNCERTAIN`.
+  A result that matches is stored as supplied. Resume replays it. JSON null is
+  accepted only when that model accepts null.
 - **not applied** journals `NOT_APPLIED`. Resume may retry the same operation id.
   A consumed ACTION approval is not reused: a gate asks again.
 - **abandon** journals `ABANDONED`, clears `requires_reconciliation`, and leaves
@@ -95,7 +100,9 @@ id42-work reconcile list --factory myapp.governed:server
 id42-work reconcile show EXECUTION_ID ACTION_ID --factory myapp.governed:server
 id42-work reconcile applied EXECUTION_ID ACTION_ID \
   --factory myapp.governed:server --actor id42-operator \
-  --reason "the invoice is in the ledger" --result '{"move_id": 77}' --resume
+  --reason "the invoice is in the ledger" \
+  --result '{"invoice_number":"INV-1001","supplier_id":"SUP-001","status":"posted"}' \
+  --resume
 id42-work reconcile not-applied EXECUTION_ID ACTION_ID \
   --factory myapp.governed:server --actor id42-operator \
   --reason "nothing was written" --resume

@@ -115,6 +115,13 @@ the public API; breaking changes are listed explicitly.
 
 ### Fixed
 
+- An operator `applied` result is checked against the work's output model before
+  the journal is updated. The model is the same Pydantic type a normal result
+  uses, loaded through the storage codec. A mismatch names the validation
+  problems, leaves the call `UNCERTAIN`, and makes `id42-work reconcile applied`
+  exit with status 1. The operator UI shows that error and does not change the
+  execution. A result that matches is stored as supplied. A provider probe is
+  not checked this way. See `docs/concepts/reconciliation.md`.
 - An executor that runs tasks in a task group and hits an approval gate now suspends
   the execution. Before, the exception group escaped `run()` and left the execution
   `RUNNING`. A group that also carries another error fails the execution instead of

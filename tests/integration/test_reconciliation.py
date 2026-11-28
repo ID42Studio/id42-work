@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import BaseModel, JsonValue
 
 from _factories import DIGEST_A, InvoiceOutput, make_policy, make_work
 from _runtime import INVOICE, PREPARE, READ, Env, FunctionExecutor, InvoiceExecutor
@@ -26,6 +27,7 @@ from id42_work import (
     StorageError,
     UncertainOutcomeError,
     WorkDefinitionError,
+    WorkRegistry,
 )
 from id42_work.canonical import digest
 from id42_work.error_info import ExecutionErrorInfo
@@ -37,6 +39,11 @@ from postgres_support import configured_dsn, create_database, drop_database
 S = ExecutionStatus
 WORK_ID = "supplier_invoice_validation"
 PREPARE_PARAMS = {"invoice": "INV-1001", "amount": Decimal("1250.00")}
+OUTPUT: JsonValue = {
+    "invoice_number": "INV-1001",
+    "supplier_id": "SUP-001",
+    "status": "prepared",
+}
 
 
 def _env(**kwargs: Any) -> Env:
@@ -354,12 +361,12 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
         action_id,
         operator=operator,
         reason="  confirmed in the ledger  ",
-        result=None,
+        result=OUTPUT,
     )
     assert decision.resumed is False
     assert decision.actor_id == "operator"
     assert decision.entry.status is JournalStatus.SUCCEEDED
-    assert decision.entry.result is None
+    assert decision.entry.result == OUTPUT
     assert decision.execution.requires_reconciliation
     evidence = await env.runner.evidence(execution_id)
     recorded = [
@@ -368,7 +375,7 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
     assert recorded[-1].metadata["reason"] == "confirmed in the ledger"
     assert recorded[-1].metadata["decision_actor_id"] == "operator"
     assert recorded[-1].metadata["source"] == "operator"
-    assert recorded[-1].content_digest == digest(None, floats="repr")
+    assert recorded[-1].content_digest == digest(OUTPUT, floats="repr")
     events = await env.runner.events(execution_id)
     reconciled = [event for event in events if event.event_type is EventType.ACTION_RECONCILED]
     assert "reason" not in reconciled[-1].payload
@@ -387,6 +394,132 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
             if item.evidence_type is EvidenceType.RECONCILIATION_DECISION
         ]
     )
+
+
+async def _stored(env: Env, execution_id: UUID) -> tuple[object, ...]:
+    execution = await env.runner.get(execution_id)
+    return (
+        execution,
+        await env.runner.journal(execution_id),
+        await env.runner.evidence(execution_id),
+        await env.runner.events(execution_id),
+    )
+
+
+async def test_operator_applied_rejects_a_result_that_does_not_match_the_output() -> None:
+    env, execution_id, action_id = await _uncertain()
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(WORK_ID)})
+    before = await _stored(env, execution_id)
+
+    with pytest.raises(ReconciliationError, match="InvoiceOutput") as missing:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="the ledger row is incomplete",
+            result={"invoice_number": "INV-1001", "note": "secret-shape"},
+            result_supplied=True,
+        )
+    text = str(missing.value)
+    assert "supplier_id" in text
+    assert "status" in text
+    assert "secret-shape" not in text
+    assert await _stored(env, execution_id) == before
+
+    with pytest.raises(ReconciliationError, match="InvoiceOutput") as wrong:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="the ledger row is the wrong type",
+            result="secret-shape",
+            result_supplied=True,
+        )
+    assert "secret-shape" not in str(wrong.value)
+    assert "<root>" in str(wrong.value)
+    assert await _stored(env, execution_id) == before
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
+
+    stored = await service.decide(
+        execution_id,
+        action_id,
+        ReconciliationVerdict.APPLIED,
+        actor=actor,
+        reason="the invoice is in the ledger",
+        result=OUTPUT,
+        result_supplied=True,
+    )
+    assert stored.entry.status is JournalStatus.SUCCEEDED
+    assert stored.entry.result == OUTPUT
+    done = await env.runner.resume(execution_id, actor=env.actor)
+    assert done.status is S.COMPLETED
+    assert env.provider.count(PREPARE) == 1
+    assert (await _journal(env, execution_id))[action_id].result == OUTPUT
+
+
+async def test_a_function_local_output_model_is_still_enforced() -> None:
+    class LocalOut(BaseModel):
+        ok: bool
+
+    env = Env(
+        work=make_work(
+            output_schema=LocalOut,
+            required_capabilities=frozenset({READ, PREPARE}),
+        ),
+        policy=make_policy(
+            autonomy=AutonomyLevel.AUTONOMOUS,
+            allowed_capabilities=frozenset({READ, PREPARE}),
+        ),
+        executor=InvoiceExecutor(prepare=True),
+    )
+    _ignored, execution_id, action_id = await _uncertain(env)
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(WORK_ID)})
+    before = await _stored(env, execution_id)
+    with pytest.raises(ReconciliationError, match="LocalOut") as raised:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="missing flag",
+            result={},
+            result_supplied=True,
+        )
+    assert "ok" in str(raised.value)
+    assert await _stored(env, execution_id) == before
+    stored = await service.decide(
+        execution_id,
+        action_id,
+        ReconciliationVerdict.APPLIED,
+        actor=actor,
+        reason="the flag is set",
+        result={"ok": True},
+        result_supplied=True,
+    )
+    assert stored.entry.result == {"ok": True}
+
+
+async def test_operator_applied_refuses_when_the_work_is_not_registered() -> None:
+    env, execution_id, action_id = await _uncertain()
+    service = env.runner.reconciliation
+    service._registry = WorkRegistry()
+    before = await _stored(env, execution_id)
+    with pytest.raises(ReconciliationError, match="not registered"):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=_operator(env, {reconcile_grant(WORK_ID)}),
+            reason="confirmed",
+            result=OUTPUT,
+            result_supplied=True,
+        )
+    assert await _stored(env, execution_id) == before
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
 
 
 async def test_operator_not_applied_then_resume_retries() -> None:
@@ -438,15 +571,15 @@ async def test_a_held_claim_blocks_the_decision_and_writes_nothing() -> None:
     )
     with pytest.raises(ReconciliationError, match="being reconciled or resumed"):
         await _console(env).mark_applied(
-            execution_id, action_id, actor_id="operator", reason="confirmed", result={"ok": True}
+            execution_id, action_id, actor_id="operator", reason="confirmed", result=OUTPUT
         )
     evidence = await env.runner.evidence(execution_id)
     assert not any(item.evidence_type is EvidenceType.RECONCILIATION_DECISION for item in evidence)
     await env.storage.release_resume(execution_id, "holder")
     stored = await _console(env).mark_applied(
-        execution_id, action_id, actor_id="operator", reason="confirmed", result={"ok": True}
+        execution_id, action_id, actor_id="operator", reason="confirmed", result=OUTPUT
     )
-    assert stored.entry.result == {"ok": True}
+    assert stored.entry.result == OUTPUT
 
 
 async def test_a_lost_journal_race_refuses_the_decision() -> None:
@@ -597,7 +730,7 @@ async def test_a_replaced_definition_is_refused_only_when_continuation_is_possib
         action_id,
         actor_id="operator",
         reason="the effect is in the ledger",
-        result={"move_id": 3},
+        result=OUTPUT,
     )
     with pytest.raises(WorkDefinitionError, match="replaced"):
         await env.runner.resume(execution_id, actor=env.actor)
@@ -935,7 +1068,7 @@ def test_sync_methods_round_trip() -> None:
         action_id,
         actor_id="operator",
         reason="seen",
-        result={"move_id": 1},
+        result=OUTPUT,
         resume=False,
     )
     assert applied.entry.status is JournalStatus.SUCCEEDED
