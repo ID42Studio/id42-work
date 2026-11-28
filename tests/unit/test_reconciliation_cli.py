@@ -135,7 +135,7 @@ def test_applied_without_resume_records_the_operator(capsys: pytest.CaptureFixtu
             "--reason",
             "confirmed in the store",
             "--result",
-            "null",
+            '{"stored": true}',
         ],
         capsys,
     )
@@ -160,6 +160,63 @@ def test_applied_without_resume_records_the_operator(capsys: pytest.CaptureFixtu
     assert shown["journal_status"] == "SUCCEEDED"
     assert shown["result_digest"]
     assert "result" not in shown
+    journal = asyncio.run(hosted.runner.journal(UUID(execution_id)))
+    entry = next(item for item in journal if item.action_id == action_id)
+    assert entry.result == {"stored": True}
+
+
+def test_applied_rejects_a_result_that_does_not_match_the_output(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reconcile_host.reset()
+    execution_id, action_id = asyncio.run(_start("n-shape"))
+
+    def applied(result: str) -> tuple[int, str, str]:
+        return _invoke(
+            [
+                "reconcile",
+                "applied",
+                execution_id,
+                action_id,
+                "--factory",
+                FACTORY,
+                "--actor",
+                "id42-operator",
+                "--reason",
+                "confirmed in the store",
+                "--result",
+                result,
+            ],
+            capsys,
+        )
+
+    code, out, err = applied('{"note": "secret-shape"}')
+    assert code == 1
+    assert out == ""
+    assert "NoteResult" in err
+    assert "stored" in err
+    assert "secret-shape" not in err
+    code, out, err = applied('"secret-shape"')
+    assert code == 1
+    assert out == ""
+    assert "NoteResult" in err
+    assert "secret-shape" not in err
+    code, listed, err = _invoke(["reconcile", "list", "--factory", FACTORY], capsys)
+    assert code == 0
+    assert err == ""
+    assert _field(listed, "action_id") == action_id
+    assert _field(listed, "execution_status") == "FAILED"
+    hosted = reconcile_host.server()
+    journal = asyncio.run(hosted.runner.journal(UUID(execution_id)))
+    entry = next(item for item in journal if item.action_id == action_id)
+    execution = asyncio.run(hosted.runner.get(UUID(execution_id)))
+    assert execution is not None
+    assert entry.status.value == "UNCERTAIN"
+    assert execution.requires_reconciliation
+    code, out, err = applied('{"stored": true}')
+    assert code == 0
+    assert err == ""
+    assert _field(out, "journal_status") == "SUCCEEDED"
 
 
 def test_not_applied_resume_retries_as_the_host_actor(capsys: pytest.CaptureFixture[str]) -> None:

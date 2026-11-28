@@ -34,6 +34,8 @@ from id42_work.identifiers import RECORD_CAPABILITY, reconcile_grant
 from id42_work.journal import JournalEntry, JournalStatus
 from id42_work.policy.capabilities import CapabilityCall
 from id42_work.reconciliation.models import ReconciliationProbe, ReconciliationVerdict
+from id42_work.reconciliation.preview import require_replayable_result
+from id42_work.registry import WorkRegistry
 from id42_work.states import ExecutionStatus
 
 _logger = logging.getLogger("id42_work.reconciliation")
@@ -66,9 +68,12 @@ class StoredReconciliation:
 class ReconciliationService:
     """Probe and decide uncertain capability calls for one runner."""
 
-    def __init__(self, *, recorder: ExecutionRecorder, authority: ActorAuthority) -> None:
+    def __init__(
+        self, *, recorder: ExecutionRecorder, authority: ActorAuthority, registry: WorkRegistry
+    ) -> None:
         self._rec = recorder
         self._authority = authority
+        self._registry = registry
 
     async def list_open(self) -> tuple[tuple[Execution, JournalEntry], ...]:
         """Uncertain capability calls whose execution still requires reconciliation.
@@ -112,10 +117,14 @@ class ReconciliationService:
     ) -> StoredReconciliation:
         """Record one operator decision for an ``UNCERTAIN`` capability call.
 
-        ``applied`` requires ``result_supplied``. JSON null is a supplied outcome.
-        The actor is verified, must hold ``reconcile:<work_id>`` in the execution's
-        tenant, and must not be the execution's actor. A second decision, a call
-        that is not uncertain, and a decision beside a live resume are refused.
+        ``applied`` requires ``result_supplied``. Before the journal changes, the
+        value is checked against the capability result model when one is declared,
+        then the executor is replayed with that value and the mapped output is
+        checked against the work output model. Nothing is written when either check
+        fails. The actor is verified, must hold ``reconcile:<work_id>`` in the
+        execution's tenant, and must not be the execution's actor. A second
+        decision, a call that is not uncertain, and a decision beside a live resume
+        are refused.
         """
         if verdict not in _DECISIONS:
             msg = "verdict is not an operator decision"
@@ -238,6 +247,15 @@ class ReconciliationService:
                 msg = "applied outcome is not JSON"
                 raise ReconciliationError(msg, execution_id=execution.execution_id)
             value, result_digest = parsed
+            if strict_result:
+                await require_replayable_result(
+                    registry=self._registry,
+                    capabilities=self._rec.capabilities,
+                    storage=self._rec.storage,
+                    execution=execution,
+                    entry=entry,
+                    result=value,
+                )
             updated = _succeeded(entry, value, result_digest, finished_at=self._rec.now())
         elif verdict is ReconciliationVerdict.NOT_APPLIED:
             updated = _marked(

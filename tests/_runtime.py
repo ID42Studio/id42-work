@@ -148,10 +148,11 @@ class Env:
         grants: Iterable[str] = (READ, VALIDATE, PREPARE),
         no_policy: bool = False,
         storage: Storage | None = None,
+        provider: Any = None,
     ) -> None:
         self.clock = FixedClock()
         self.authority = ActorAuthority("host-app", clock=self.clock)
-        self.provider = SupplierProvider()
+        self.provider = SupplierProvider() if provider is None else provider
         self.capabilities = CapabilityRegistry()
         self.capabilities.add(self.provider)
         self.work = work or make_work()

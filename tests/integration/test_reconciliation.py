@@ -1,22 +1,27 @@
 """Provider probes and operator decisions for uncertain capability calls."""
 
 import asyncio
+import contextlib
+from collections.abc import Mapping
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import BaseModel, JsonValue
 
 from _factories import DIGEST_A, InvoiceOutput, make_policy, make_work
-from _runtime import INVOICE, PREPARE, READ, Env, FunctionExecutor, InvoiceExecutor
+from _runtime import INVOICE, PREPARE, READ, VALIDATE, Env, FunctionExecutor, InvoiceExecutor
 from id42_work import (
     AutonomyLevel,
     CapabilityCall,
+    CapabilitySpec,
     EventType,
     EvidenceType,
     ExecutionContext,
     ExecutionError,
+    ExecutionFailedError,
     ExecutionStatus,
     ReconciliationConsole,
     ReconciliationError,
@@ -26,8 +31,10 @@ from id42_work import (
     StorageError,
     UncertainOutcomeError,
     WorkDefinitionError,
+    WorkRegistry,
 )
 from id42_work.canonical import digest
+from id42_work.context import ExecutionSuspended
 from id42_work.error_info import ExecutionErrorInfo
 from id42_work.identifiers import RECORD_CAPABILITY, reconcile_grant
 from id42_work.journal import JournalEntry, JournalStatus, operation_id
@@ -37,6 +44,11 @@ from postgres_support import configured_dsn, create_database, drop_database
 S = ExecutionStatus
 WORK_ID = "supplier_invoice_validation"
 PREPARE_PARAMS = {"invoice": "INV-1001", "amount": Decimal("1250.00")}
+OUTPUT: JsonValue = {
+    "invoice_number": "INV-1001",
+    "supplier_id": "SUP-001",
+    "status": "prepared",
+}
 
 
 def _env(**kwargs: Any) -> Env:
@@ -354,12 +366,12 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
         action_id,
         operator=operator,
         reason="  confirmed in the ledger  ",
-        result=None,
+        result=OUTPUT,
     )
     assert decision.resumed is False
     assert decision.actor_id == "operator"
     assert decision.entry.status is JournalStatus.SUCCEEDED
-    assert decision.entry.result is None
+    assert decision.entry.result == OUTPUT
     assert decision.execution.requires_reconciliation
     evidence = await env.runner.evidence(execution_id)
     recorded = [
@@ -368,7 +380,7 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
     assert recorded[-1].metadata["reason"] == "confirmed in the ledger"
     assert recorded[-1].metadata["decision_actor_id"] == "operator"
     assert recorded[-1].metadata["source"] == "operator"
-    assert recorded[-1].content_digest == digest(None, floats="repr")
+    assert recorded[-1].content_digest == digest(OUTPUT, floats="repr")
     events = await env.runner.events(execution_id)
     reconciled = [event for event in events if event.event_type is EventType.ACTION_RECONCILED]
     assert "reason" not in reconciled[-1].payload
@@ -387,6 +399,444 @@ async def test_operator_applied_records_evidence_and_refuses_a_second_decision()
             if item.evidence_type is EvidenceType.RECONCILIATION_DECISION
         ]
     )
+
+
+async def _stored(env: Env, execution_id: UUID) -> tuple[object, ...]:
+    execution = await env.runner.get(execution_id)
+    return (
+        execution,
+        await env.runner.journal(execution_id),
+        await env.runner.evidence(execution_id),
+        await env.runner.events(execution_id),
+    )
+
+
+CREATE = "odoo.record.create"
+CREATE_WORK = "odoo_record_create"
+
+
+class CreateInput(BaseModel):
+    name: str
+
+
+class CreateOutput(BaseModel):
+    record_id: int
+
+
+class CreateResult(BaseModel):
+    ids: list[int]
+
+
+class OdooCreate:
+    """Side-effecting create. The first call is uncertain and is not repeated."""
+
+    def __init__(self, result_model: type[BaseModel] | None = None) -> None:
+        self.calls = 0
+        self._model = result_model
+
+    def capabilities(self) -> list[CapabilitySpec]:
+        return [CapabilitySpec(name=CREATE, side_effecting=True, result_model=self._model)]
+
+    async def invoke(
+        self, capability: str, params: Mapping[str, object], call: CapabilityCall
+    ) -> JsonValue:
+        del capability, params, call
+        self.calls += 1
+        raise UncertainOutcomeError("odoo create did not answer")
+
+
+class CreateExecutor:
+    """Maps an Odoo create payload (`ids`) onto the work output (`record_id`)."""
+
+    def __init__(self) -> None:
+        self.runs = 0
+
+    async def execute(self, input_data: CreateInput, context: ExecutionContext) -> CreateOutput:
+        self.runs += 1
+        created = await context.invoke(
+            CREATE, action_id="create-record", params={"name": input_data.name}
+        )
+        ids = created.get("ids") if isinstance(created, dict) else None
+        record_id = ids[0] if isinstance(ids, list) and ids else None
+        if not isinstance(record_id, int):
+            raise ExecutionFailedError("odoo create returned no record id")
+        return CreateOutput(record_id=record_id)
+
+
+def _create_env(
+    result_model: type[BaseModel] | None = None,
+) -> tuple[Env, CreateExecutor, OdooCreate]:
+    provider = OdooCreate(result_model)
+    executor = CreateExecutor()
+    env = Env(
+        provider=provider,
+        executor=executor,
+        grants=frozenset({CREATE}),
+        work=make_work(
+            id=CREATE_WORK,
+            name="Create a record",
+            input_schema=CreateInput,
+            output_schema=CreateOutput,
+            required_capabilities=frozenset({CREATE}),
+        ),
+        policy=make_policy(
+            autonomy=AutonomyLevel.AUTONOMOUS,
+            allowed_capabilities=frozenset({CREATE}),
+        ),
+    )
+    return env, executor, provider
+
+
+async def _create_uncertain(
+    result_model: type[BaseModel] | None = None,
+) -> tuple[Env, CreateExecutor, OdooCreate, UUID, str]:
+    env, executor, provider = _create_env(result_model)
+    execution = await env.run(input_data={"name": "bolt"}, idempotency_key="create-bolt")
+    assert execution.status is S.FAILED
+    assert execution.requires_reconciliation
+    return env, executor, provider, execution.execution_id, "create-record"
+
+
+async def test_applied_result_must_be_the_capability_payload_replay_consumes() -> None:
+    env, executor, provider, execution_id, action_id = await _create_uncertain()
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(CREATE_WORK)})
+    before = await _stored(env, execution_id)
+    runs_before = executor.runs
+
+    with pytest.raises(ReconciliationError, match="no record id") as shaped:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="the row looks like the work output",
+            result={"record_id": 15, "note": "secret-shape"},
+            result_supplied=True,
+        )
+    assert "secret-shape" not in str(shaped.value)
+    assert await _stored(env, execution_id) == before
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
+    assert executor.runs == runs_before + 1
+    assert provider.calls == 1
+
+    with pytest.raises(ReconciliationError, match="no record id") as wrong:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="ids has the wrong type",
+            result={"ids": "secret-shape"},
+            result_supplied=True,
+        )
+    assert "secret-shape" not in str(wrong.value)
+    assert await _stored(env, execution_id) == before
+
+    stored = await service.decide(
+        execution_id,
+        action_id,
+        ReconciliationVerdict.APPLIED,
+        actor=actor,
+        reason="odoo returned the new id",
+        result={"ids": [15]},
+        result_supplied=True,
+    )
+    assert stored.entry.status is JournalStatus.SUCCEEDED
+    assert stored.entry.result == {"ids": [15]}
+    done = await env.runner.resume(execution_id, actor=env.actor)
+    assert done.status is S.COMPLETED
+    assert done.outcome is not None
+    assert isinstance(done.outcome.output, CreateOutput)
+    assert done.outcome.output.record_id == 15
+    assert provider.calls == 1
+    assert (await _journal(env, execution_id))[action_id].result == {"ids": [15]}
+
+
+async def test_a_declared_capability_result_model_is_enforced_before_replay() -> None:
+    class LocalResult(BaseModel):
+        ids: list[int]
+
+    env, executor, _provider, execution_id, action_id = await _create_uncertain(LocalResult)
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(CREATE_WORK)})
+    before = await _stored(env, execution_id)
+    runs_before = executor.runs
+
+    with pytest.raises(ReconciliationError, match="LocalResult") as wrong:
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="ids has the wrong type",
+            result={"ids": "secret-shape"},
+            result_supplied=True,
+        )
+    assert "secret-shape" not in str(wrong.value)
+    assert "ids" in str(wrong.value)
+    assert await _stored(env, execution_id) == before
+    assert executor.runs == runs_before
+
+    with pytest.raises(ReconciliationError, match="no record id"):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="odoo returned an empty id list",
+            result={"ids": []},
+            result_supplied=True,
+        )
+    assert await _stored(env, execution_id) == before
+    assert executor.runs == runs_before + 1
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
+
+
+async def test_preview_does_not_run_when_the_input_or_the_spec_is_gone() -> None:
+    env, executor, _provider, execution_id, action_id = await _create_uncertain()
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(CREATE_WORK)})
+    env.storage.inputs._inputs.clear()
+    before = await _stored(env, execution_id)
+    with pytest.raises(ReconciliationError, match="input"):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="the input was removed",
+            result={"ids": [15]},
+            result_supplied=True,
+        )
+    assert await _stored(env, execution_id) == before
+    assert executor.runs == 1
+
+    env, executor, _provider, execution_id, action_id = await _create_uncertain()
+    service = env.runner.reconciliation
+    env.capabilities._specs.clear()
+    before = await _stored(env, execution_id)
+    with pytest.raises(ReconciliationError, match="no record id"):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=_operator(env, {reconcile_grant(CREATE_WORK)}),
+            reason="the capability spec is gone",
+            result={"record_id": 15},
+            result_supplied=True,
+        )
+    assert await _stored(env, execution_id) == before
+
+
+async def test_preview_refuses_a_replay_that_cannot_finish() -> None:  # noqa: PLR0915
+    calls = {"ok": 0, "boom": 0}
+
+    async def ok() -> JsonValue:
+        calls["ok"] += 1
+        return {"saved": True}
+
+    async def boom() -> JsonValue:
+        calls["boom"] += 1
+        raise RuntimeError("compute failed")
+
+    class Token(BaseModel):
+        token: int
+
+    async def setup(input_data: Any, context: ExecutionContext) -> InvoiceOutput:
+        with contextlib.suppress(RuntimeError):
+            await context.record("bad", fingerprint={"n": 1}, compute=boom)
+        await context.record("memo", fingerprint={"n": 1}, compute=ok)
+        await context.record("other", fingerprint={"n": 1}, compute=ok)
+        await context.invoke(
+            READ, action_id="load-supplier", params={"supplier_id": input_data.supplier_id}
+        )
+        with contextlib.suppress(RuntimeError):
+            await context.invoke(
+                VALIDATE, action_id="check-invoice", params={"invoice": "INV-1001"}
+            )
+        await context.invoke(PREPARE, action_id="prepare-invoice", params=PREPARE_PARAMS)
+        return InvoiceOutput(
+            invoice_number=input_data.invoice_number,
+            supplier_id=input_data.supplier_id,
+            status="prepared",
+        )
+
+    async def body(input_data: Any, context: ExecutionContext) -> InvoiceOutput:  # noqa: PLR0912
+        created = await context.invoke(PREPARE, action_id="prepare-invoice", params=PREPARE_PARAMS)
+        if isinstance(created, dict) and created.get("branch") == "replay-record":
+            replayed = await context.record("memo", fingerprint={"n": 1}, compute=ok)
+            if replayed != {"saved": True}:
+                raise ExecutionFailedError("record was not replayed")
+            return {"stored": False}  # type: ignore[return-value]
+        branch = created.get("branch") if isinstance(created, dict) else None
+        if branch == "float":
+            await context.invoke(PREPARE, action_id="extra", params={"n": 1.5})
+        elif branch == "missing":
+            await context.invoke(PREPARE, action_id="extra", params={"n": 1})
+        elif branch == "mismatch":
+            await context.invoke(READ, action_id="load-supplier", params={"supplier_id": "OTHER"})
+        elif branch == "wrong-capability":
+            await context.invoke(
+                PREPARE, action_id="load-supplier", params={"supplier_id": input_data.supplier_id}
+            )
+        elif branch == "replay-call":
+            replayed = await context.invoke(
+                READ,
+                action_id="load-supplier",
+                params={"supplier_id": input_data.supplier_id},
+            )
+            if replayed != {"id": "SUP-001", "active": True}:
+                raise ExecutionFailedError("call was not replayed")
+            return {"stored": False}  # type: ignore[return-value]
+        elif branch == "failed-sibling":
+            await context.invoke(
+                VALIDATE, action_id="check-invoice", params={"invoice": "INV-1001"}
+            )
+        elif branch == "twice":
+            await context.invoke(PREPARE, action_id="prepare-invoice", params=PREPARE_PARAMS)
+        elif branch == "missing-record":
+            await context.record("nope", fingerprint={"n": 1}, compute=ok)
+        elif branch == "bad-fingerprint":
+            await context.record("other", fingerprint={"n": 2}, compute=ok)
+        elif branch == "failed-record":
+            await context.record("bad", fingerprint={"n": 1}, compute=boom)
+        elif branch == "record-on-action":
+            await context.record("load-supplier", fingerprint={"n": 1}, compute=ok)
+        elif branch == "bad-fingerprint-type":
+            await context.record("extra", fingerprint=object(), compute=ok)
+        elif branch == "bad-output":
+            return {"stored": False}  # type: ignore[return-value]
+        elif branch == "suspend":
+            raise ExecutionSuspended
+        elif branch == "validate":
+            Token.model_validate({"token": "secret-shape"})
+        elif branch == "interrupt":
+            raise KeyboardInterrupt
+        elif branch == "exit":
+            raise SystemExit
+        elif branch == "group-stop":
+            raise BaseExceptionGroup("stop", [KeyboardInterrupt()])
+        elif branch == "group-fail":
+            raise BaseExceptionGroup("fail", [RuntimeError("grouped failure")])
+        return InvoiceOutput(
+            invoice_number=input_data.invoice_number,
+            supplier_id=input_data.supplier_id,
+            status="prepared",
+        )
+
+    def fail(capability: str, params: object) -> object:
+        del params
+        if capability == PREPARE:
+            raise UncertainOutcomeError("the invoice store did not answer")
+        if capability == VALIDATE:
+            raise RuntimeError("validate failed")
+        return {"id": "SUP-001", "active": True}
+
+    env = Env(
+        work=make_work(required_capabilities=frozenset({READ, VALIDATE, PREPARE})),
+        policy=make_policy(
+            autonomy=AutonomyLevel.AUTONOMOUS,
+            allowed_capabilities=frozenset({READ, VALIDATE, PREPARE}),
+        ),
+        executor=FunctionExecutor(setup),
+    )
+    env.provider.behaviour = fail
+    execution = await env.run(idempotency_key="preview-branches")
+    env.registry.register(env.work, executor=FunctionExecutor(body), replace=True)
+    execution_id = execution.execution_id
+    action_id = "prepare-invoice"
+    service = env.runner.reconciliation
+    actor = _operator(env, {reconcile_grant(WORK_ID)})
+    assert calls == {"ok": 2, "boom": 1}
+
+    async def rejected(branch: str) -> str:
+        before = await _stored(env, execution_id)
+        with pytest.raises(ReconciliationError) as raised:
+            await service.decide(
+                execution_id,
+                action_id,
+                ReconciliationVerdict.APPLIED,
+                actor=actor,
+                reason=f"branch {branch}",
+                result={"branch": branch},
+                result_supplied=True,
+            )
+        assert await _stored(env, execution_id) == before
+        return str(raised.value)
+
+    assert "cannot be canonicalized" in await rejected("float")
+    assert "not journaled" in await rejected("missing")
+    assert "differs from the journal" in await rejected("mismatch")
+    assert "differs from the journal" in await rejected("wrong-capability")
+    assert "InvoiceOutput" in await rejected("replay-call")
+    assert "FAILED" in await rejected("failed-sibling")
+    assert "already used" in await rejected("twice")
+    assert "will not compute" in await rejected("missing-record")
+    assert "will not compute" in await rejected("bad-fingerprint")
+    assert "FAILED" in await rejected("failed-record")
+    assert "will not compute" in await rejected("record-on-action")
+    assert "cannot be canonicalized" in await rejected("bad-fingerprint-type")
+    assert "InvoiceOutput" in await rejected("bad-output")
+    assert "InvoiceOutput" in await rejected("replay-record")
+    assert "suspended" in await rejected("suspend")
+    text = await rejected("validate")
+    assert "ValidationError" in text
+    assert "secret-shape" not in text
+    assert calls == {"ok": 2, "boom": 1}
+
+    with pytest.raises(KeyboardInterrupt):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="interrupt",
+            result={"branch": "interrupt"},
+            result_supplied=True,
+        )
+    with pytest.raises(SystemExit):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="exit",
+            result={"branch": "exit"},
+            result_supplied=True,
+        )
+    with pytest.raises(BaseExceptionGroup):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=actor,
+            reason="group stop",
+            result={"branch": "group-stop"},
+            result_supplied=True,
+        )
+    grouped = await rejected("group-fail")
+    assert "grouped failure" in grouped
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
+
+
+async def test_operator_applied_refuses_when_the_work_is_not_registered() -> None:
+    env, execution_id, action_id = await _uncertain()
+    service = env.runner.reconciliation
+    service._registry = WorkRegistry()
+    before = await _stored(env, execution_id)
+    with pytest.raises(ReconciliationError, match="not registered"):
+        await service.decide(
+            execution_id,
+            action_id,
+            ReconciliationVerdict.APPLIED,
+            actor=_operator(env, {reconcile_grant(WORK_ID)}),
+            reason="confirmed",
+            result=OUTPUT,
+            result_supplied=True,
+        )
+    assert await _stored(env, execution_id) == before
+    assert (await _journal(env, execution_id))[action_id].status is JournalStatus.UNCERTAIN
 
 
 async def test_operator_not_applied_then_resume_retries() -> None:
@@ -438,15 +888,15 @@ async def test_a_held_claim_blocks_the_decision_and_writes_nothing() -> None:
     )
     with pytest.raises(ReconciliationError, match="being reconciled or resumed"):
         await _console(env).mark_applied(
-            execution_id, action_id, actor_id="operator", reason="confirmed", result={"ok": True}
+            execution_id, action_id, actor_id="operator", reason="confirmed", result=OUTPUT
         )
     evidence = await env.runner.evidence(execution_id)
     assert not any(item.evidence_type is EvidenceType.RECONCILIATION_DECISION for item in evidence)
     await env.storage.release_resume(execution_id, "holder")
     stored = await _console(env).mark_applied(
-        execution_id, action_id, actor_id="operator", reason="confirmed", result={"ok": True}
+        execution_id, action_id, actor_id="operator", reason="confirmed", result=OUTPUT
     )
-    assert stored.entry.result == {"ok": True}
+    assert stored.entry.result == OUTPUT
 
 
 async def test_a_lost_journal_race_refuses_the_decision() -> None:
@@ -597,7 +1047,7 @@ async def test_a_replaced_definition_is_refused_only_when_continuation_is_possib
         action_id,
         actor_id="operator",
         reason="the effect is in the ledger",
-        result={"move_id": 3},
+        result=OUTPUT,
     )
     with pytest.raises(WorkDefinitionError, match="replaced"):
         await env.runner.resume(execution_id, actor=env.actor)
@@ -935,7 +1385,7 @@ def test_sync_methods_round_trip() -> None:
         action_id,
         actor_id="operator",
         reason="seen",
-        result={"move_id": 1},
+        result=OUTPUT,
         resume=False,
     )
     assert applied.entry.status is JournalStatus.SUCCEEDED

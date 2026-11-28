@@ -59,7 +59,12 @@ A provider that cannot tell whether an external side effect happened must raise
 `UncertainOutcomeError`. A timeout or cancellation during a side-effecting call is
 treated the same way. The action becomes `UNCERTAIN` and the execution `FAILED` with
 `requires_reconciliation=True`. The SDK does not retry until reconciliation says
-the effect did not happen. See [Reconciliation](reconciliation.md).
+the effect did not happen. An operator who marks it applied must supply the
+capability result replay hands back to the executor. When the capability declares
+a result model, the value must match it. The executor is then replayed, without
+writing, and the mapped output must match the work output model. A value that
+fails either check leaves the call `UNCERTAIN`. See
+[Reconciliation](reconciliation.md).
 
 ## Recorded computations
 

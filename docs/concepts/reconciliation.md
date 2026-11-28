@@ -59,7 +59,7 @@ await console.mark_applied(
     action_id,
     actor_id="id42-operator",
     reason="the invoice is in the ledger",
-    result={"move_id": 77},
+    result={"ids": [77]},
     resume=True,
 )
 await console.mark_not_applied(
@@ -68,8 +68,20 @@ await console.mark_not_applied(
 await console.abandon(execution_id, action_id, actor_id="id42-operator", reason="cannot be known")
 ```
 
-- **applied** journals `SUCCEEDED` with the outcome the operator supplies. JSON
-  null is a supplied outcome. Resume replays it.
+- **applied** journals `SUCCEEDED` with the capability result the operator supplies.
+  Replay returns that value from `context.invoke`; the executor maps it into the
+  work output. Before anything is recorded, two checks run and write nothing:
+  - when the capability declares `result_model`, the value must match that model;
+  - the executor is run again with this value in place of the uncertain call and
+    with every other completed call replayed from the journal. The provider is
+    not called. The value the executor returns must match the work's
+    `output_schema`.
+  A model mismatch names each problem (location and reason, not the supplied
+  value). A mapping failure names the exception. Either one leaves the call
+  `UNCERTAIN`. A result that passes is stored as supplied. Resume replays it.
+  A payload shaped like the work output is the wrong value when the executor
+  reads the capability payload (an Odoo create returns `ids` and the executor
+  derives `record_id`).
 - **not applied** journals `NOT_APPLIED`. Resume may retry the same operation id.
   A consumed ACTION approval is not reused: a gate asks again.
 - **abandon** journals `ABANDONED`, clears `requires_reconciliation`, and leaves
@@ -95,7 +107,9 @@ id42-work reconcile list --factory myapp.governed:server
 id42-work reconcile show EXECUTION_ID ACTION_ID --factory myapp.governed:server
 id42-work reconcile applied EXECUTION_ID ACTION_ID \
   --factory myapp.governed:server --actor id42-operator \
-  --reason "the invoice is in the ledger" --result '{"move_id": 77}' --resume
+  --reason "the invoice is in the ledger" \
+  --result '{"ids":[77]}' \
+  --resume
 id42-work reconcile not-applied EXECUTION_ID ACTION_ID \
   --factory myapp.governed:server --actor id42-operator \
   --reason "nothing was written" --resume

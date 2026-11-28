@@ -268,7 +268,8 @@ _RECONCILE = (
 <form class="panel" method="post" action="{{ action }}/applied">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <h2>Applied</h2>
-<p class="hint">The effect happened. The result is stored with the decision.</p>
+<p class="hint">The effect happened. The result is what replay returns to the executor.
+It must match the capability result model when one is declared.</p>
 <label class="field">Reason
 <input type="text" name="reason" maxlength="2000" autocomplete="off" required>
 </label>

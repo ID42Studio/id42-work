@@ -123,7 +123,13 @@ class ReconciliationConsole:
         result: JsonValue,
         resume: bool = False,
     ) -> ReconciliationDecision:
-        """Record that the effect happened, using ``result`` as the journaled outcome."""
+        """Record that the effect happened, using ``result`` as the journaled outcome.
+
+        ``result`` is the capability result replay will return. When the capability
+        declares a result model, the value must match it. The executor is then
+        replayed against that value, and the mapped output must match the work
+        output model. A mismatch is refused before the journal changes.
+        """
         return await self._decide(
             execution_id,
             action_id,
