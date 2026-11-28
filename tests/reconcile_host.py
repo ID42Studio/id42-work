@@ -44,6 +44,12 @@ class NoteOutput(BaseModel):
     stored: bool
 
 
+class NoteResult(BaseModel):
+    """Payload ``notes.append`` returns. Replay hands this back to the executor."""
+
+    stored: bool
+
+
 class Notes:
     """Side-effecting provider. The first append is uncertain; later ones succeed."""
 
@@ -52,7 +58,7 @@ class Notes:
         self._seen: set[object] = set()
 
     def capabilities(self) -> list[CapabilitySpec]:
-        return [CapabilitySpec(name=NOTES_APPEND, side_effecting=True)]
+        return [CapabilitySpec(name=NOTES_APPEND, side_effecting=True, result_model=NoteResult)]
 
     async def invoke(
         self, capability: str, params: Mapping[str, object], call: CapabilityCall

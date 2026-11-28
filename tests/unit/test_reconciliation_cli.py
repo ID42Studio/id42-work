@@ -193,13 +193,13 @@ def test_applied_rejects_a_result_that_does_not_match_the_output(
     code, out, err = applied('{"note": "secret-shape"}')
     assert code == 1
     assert out == ""
-    assert "NoteOutput" in err
+    assert "NoteResult" in err
     assert "stored" in err
     assert "secret-shape" not in err
     code, out, err = applied('"secret-shape"')
     assert code == 1
     assert out == ""
-    assert "NoteOutput" in err
+    assert "NoteResult" in err
     assert "secret-shape" not in err
     code, listed, err = _invoke(["reconcile", "list", "--factory", FACTORY], capsys)
     assert code == 0

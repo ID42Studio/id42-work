@@ -15,13 +15,12 @@ from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from id42_work._recorder import ExecutionRecorder
 from id42_work.actors import ActorAuthority, TrustedActor
 from id42_work.canonical import digest
-from id42_work.definitions import Work
-from id42_work.error_info import ExecutionErrorInfo, describe_validation_error
+from id42_work.error_info import ExecutionErrorInfo
 from id42_work.events.models import EventType
 from id42_work.evidence.models import EvidenceType
 from id42_work.exceptions import (
@@ -29,17 +28,15 @@ from id42_work.exceptions import (
     ExecutionError,
     ReconciliationError,
     ReconciliationNotAllowedError,
-    StorageError,
-    WorkRegistrationError,
 )
 from id42_work.execution import Execution
 from id42_work.identifiers import RECORD_CAPABILITY, reconcile_grant
 from id42_work.journal import JournalEntry, JournalStatus
 from id42_work.policy.capabilities import CapabilityCall
 from id42_work.reconciliation.models import ReconciliationProbe, ReconciliationVerdict
+from id42_work.reconciliation.preview import require_replayable_result
 from id42_work.registry import WorkRegistry
 from id42_work.states import ExecutionStatus
-from id42_work.storage.codec import resolve_model
 
 _logger = logging.getLogger("id42_work.reconciliation")
 _JSON = TypeAdapter(JsonValue)
@@ -120,12 +117,14 @@ class ReconciliationService:
     ) -> StoredReconciliation:
         """Record one operator decision for an ``UNCERTAIN`` capability call.
 
-        ``applied`` requires ``result_supplied``. The value is checked against the
-        work's output model, the same type a normal result uses, before the journal
-        changes. JSON null is accepted only when that model accepts it. The actor
-        is verified, must hold ``reconcile:<work_id>`` in the execution's tenant,
-        and must not be the execution's actor. A second decision, a call that is
-        not uncertain, and a decision beside a live resume are refused.
+        ``applied`` requires ``result_supplied``. Before the journal changes, the
+        value is checked against the capability result model when one is declared,
+        then the executor is replayed with that value and the mapped output is
+        checked against the work output model. Nothing is written when either check
+        fails. The actor is verified, must hold ``reconcile:<work_id>`` in the
+        execution's tenant, and must not be the execution's actor. A second
+        decision, a call that is not uncertain, and a decision beside a live resume
+        are refused.
         """
         if verdict not in _DECISIONS:
             msg = "verdict is not an operator decision"
@@ -249,7 +248,14 @@ class ReconciliationService:
                 raise ReconciliationError(msg, execution_id=execution.execution_id)
             value, result_digest = parsed
             if strict_result:
-                _require_output_match(self._registry, execution, value)
+                await require_replayable_result(
+                    registry=self._registry,
+                    capabilities=self._rec.capabilities,
+                    storage=self._rec.storage,
+                    execution=execution,
+                    entry=entry,
+                    result=value,
+                )
             updated = _succeeded(entry, value, result_digest, finished_at=self._rec.now())
         elif verdict is ReconciliationVerdict.NOT_APPLIED:
             updated = _marked(
@@ -416,39 +422,6 @@ def _clean_reason(reason: str, execution_id: UUID) -> str:
         msg = f"reason must be non-blank and at most {_MAX_REASON} characters"
         raise ReconciliationError(msg, execution_id=execution_id)
     return reason.strip()
-
-
-def _require_output_match(registry: WorkRegistry, execution: Execution, result: JsonValue) -> None:
-    """Refuse an operator outcome that is not the work's output model.
-
-    The model is the one a normal result uses. It is loaded through the storage
-    codec, from the ``module:qualname`` reference on the work. Nothing is written
-    when this raises.
-    """
-    try:
-        work = registry.get(execution.work_id, execution.work_version).work
-    except WorkRegistrationError as exc:
-        msg = f"work {execution.work_id}@{execution.work_version} is not registered"
-        raise ReconciliationError(msg, execution_id=execution.execution_id) from exc
-    model = _output_model(work)
-    try:
-        model.model_validate(result)
-    except ValidationError as exc:
-        summary = describe_validation_error(exc)
-        msg = f"applied outcome does not match {model.__name__}: {summary}"
-        raise ReconciliationError(msg, execution_id=execution.execution_id) from exc
-
-
-def _output_model(work: Work) -> type[BaseModel]:
-    """Resolve the output type the way a stored outcome is loaded.
-
-    A class defined inside a function is not importable. The registered class is
-    still the type a normal result uses, so that is the fallback.
-    """
-    try:
-        return resolve_model(work.describe().output_schema.ref)
-    except StorageError:
-        return work.output_schema
 
 
 def _parse_result(

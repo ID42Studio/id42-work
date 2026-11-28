@@ -5,11 +5,13 @@ from uuid import UUID
 
 import pytest
 
-from _factories import make_policy, make_work
-from _runtime import PREPARE, READ, Env, InvoiceExecutor
+from _factories import InvoiceOutput, make_policy, make_work
+from _runtime import PREPARE, READ, Env, FunctionExecutor, InvoiceExecutor
 from id42_work import (
     AutonomyLevel,
     EvidenceType,
+    ExecutionContext,
+    ExecutionFailedError,
     ReconciliationConsole,
     ReconciliationError,
     ReconciliationNotAllowedError,
@@ -101,10 +103,34 @@ async def test_a_second_decision_does_not_write_again() -> None:
 
 
 async def test_a_mismatched_applied_result_is_not_stored() -> None:
-    env, execution_id, action_id = await _uncertain()
+    async def body(input_data: object, context: ExecutionContext) -> InvoiceOutput:
+        del input_data
+        created = await context.invoke(
+            PREPARE,
+            action_id="prepare-invoice",
+            params={"invoice": "INV-1001", "amount": "1250.00"},
+        )
+        ids = created.get("ids") if isinstance(created, dict) else None
+        if not isinstance(ids, list) or not ids:
+            raise ExecutionFailedError("odoo create returned no record id")
+        return InvoiceOutput(invoice_number="INV-1001", supplier_id="SUP-001", status="prepared")
+
+    env = _env()
+    env.registry.register(env.work, executor=FunctionExecutor(body), replace=True)
+
+    def fail(capability: str, params: object) -> object:
+        del params
+        if capability == PREPARE:
+            raise UncertainOutcomeError("the invoice store did not answer")
+        return {"id": "SUP-001", "active": True}
+
+    env.provider.behaviour = fail
+    execution = await env.run(idempotency_key="bill-shape")
+    execution_id = execution.execution_id
+    action_id = "prepare-invoice"
     before_evidence = await env.runner.evidence(execution_id)
     before_journal = await env.runner.journal(execution_id)
-    with pytest.raises(ReconciliationError, match="InvoiceOutput") as raised:
+    with pytest.raises(ReconciliationError, match="no record id") as raised:
         await _console(env).mark_applied(
             execution_id,
             action_id,
@@ -113,10 +139,9 @@ async def test_a_mismatched_applied_result_is_not_stored() -> None:
             result={"token": "secret-shape"},
         )
     assert "secret-shape" not in str(raised.value)
-    assert "Field required" in str(raised.value)
     assert await env.runner.evidence(execution_id) == before_evidence
     assert await env.runner.journal(execution_id) == before_journal
-    execution = await env.runner.get(execution_id)
-    assert execution is not None
-    assert execution.status.value == "FAILED"
-    assert execution.requires_reconciliation
+    current = await env.runner.get(execution_id)
+    assert current is not None
+    assert current.status.value == "FAILED"
+    assert current.requires_reconciliation

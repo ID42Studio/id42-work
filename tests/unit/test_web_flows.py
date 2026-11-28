@@ -162,7 +162,7 @@ def test_reconcile_applied_rejects_a_result_that_does_not_match_the_output() -> 
 
     shaped = post('{"note": "secret-shape"}')
     assert shaped.status_code == 200
-    assert "NoteOutput" in shaped.text
+    assert "NoteResult" in shaped.text
     assert "stored" in shaped.text
     assert "Field required" in shaped.text
     assert "secret-shape" not in shaped.text
@@ -170,7 +170,7 @@ def test_reconcile_applied_rejects_a_result_that_does_not_match_the_output() -> 
     assert "Recorded applied" not in shaped.text
     wrong = post('"secret-shape"')
     assert wrong.status_code == 200
-    assert "NoteOutput" in wrong.text
+    assert "NoteResult" in wrong.text
     assert "secret-shape" not in wrong.text
     assert "Mark applied" in wrong.text
 

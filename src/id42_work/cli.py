@@ -155,7 +155,10 @@ def _add_reconcile(
     applied.add_argument(
         "--result",
         required=True,
-        help="JSON outcome for the call. It must match the work's output model",
+        help=(
+            "JSON result of the capability call. Replay returns it to the executor; "
+            "it must match the capability result model when one is declared"
+        ),
     )
     applied.set_defaults(handler=_reconcile)
     not_applied = sub.add_parser(

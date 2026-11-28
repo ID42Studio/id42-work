@@ -71,8 +71,10 @@ names the factory passed to `web serve`.
 
 Approve and reject match the CLI. Reject and abandon ask for confirmation
 before the console is called. Reject, applied, not-applied and abandon need a
-reason. Applied also needs a JSON result that matches the work's output model.
-A mismatch is shown on the page and leaves the call uncertain. Resume is off
+reason. Applied also needs the JSON result replay will return to the executor.
+When the capability declares a result model, the value must match it, and the
+mapped work output must match the work output model. A mismatch is shown on the
+page and leaves the call uncertain. Resume is off
 unless the form asks for it, and resume runs as the factory's host actor, not
 as the operator. Abandon has no resume. A decision that the console refuses is
 shown on the page and is not stored twice. The pages use one local stylesheet

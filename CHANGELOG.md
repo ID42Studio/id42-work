@@ -115,12 +115,14 @@ the public API; breaking changes are listed explicitly.
 
 ### Fixed
 
-- An operator `applied` result is checked against the work's output model before
-  the journal is updated. The model is the same Pydantic type a normal result
-  uses, loaded through the storage codec. A mismatch names the validation
-  problems, leaves the call `UNCERTAIN`, and makes `id42-work reconcile applied`
+- An operator `applied` result is checked, before the journal is updated, against
+  what replay consumes. When the capability declares `CapabilitySpec.result_model`,
+  the value must match that model. The executor is then replayed with the value
+  in place of the uncertain call, without writing or calling the provider, and
+  the mapped output must match the work output model. A mismatch names the
+  problem, leaves the call `UNCERTAIN`, and makes `id42-work reconcile applied`
   exit with status 1. The operator UI shows that error and does not change the
-  execution. A result that matches is stored as supplied. A provider probe is
+  execution. A result that passes is stored as supplied. A provider probe is
   not checked this way. See `docs/concepts/reconciliation.md`.
 - An executor that runs tasks in a task group and hits an approval gate now suspends
   the execution. Before, the exception group escaped `run()` and left the execution
