@@ -1,13 +1,13 @@
 name: Publish
 
-# Publishes with trusted publishing (OIDC). The repository stores no tokens.
-# Pushing a version tag such as v0.1.0rc2 publishes to PyPI.
-# A manual run publishes only to TestPyPI.
+# PyPI publishing is paused. Releases are installed from git tags, so this
+# workflow no longer runs on a tag push or a GitHub release. The only trigger
+# left is workflow_dispatch, and a manual run still uploads only to TestPyPI.
+# To publish to PyPI again, restore `on.push.tags` for `v[0-9]*` and set the
+# `publish` job `if` back to `github.event_name == 'push'`. Upload stays
+# trusted publishing (OIDC); the repository stores no tokens.
 
 on:
-  push:
-    tags:
-      - "v[0-9]*"
   workflow_dispatch:
     inputs:
       target:
@@ -54,7 +54,8 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'push'
+    # Paused so this job cannot upload to PyPI. See the note at the top.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment:
       name: pypi

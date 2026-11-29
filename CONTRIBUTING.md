@@ -40,7 +40,8 @@ that way with meaningful tests, not just line coverage.
 The project follows Semantic Versioning. During `0.x`, minor versions may break the
 public API; breaking changes are listed in the changelog.
 
-How to configure trusted publishing and cut a release is in
+A release is a git tag. PyPI publishing is paused, so pushing a tag does not
+upload. How to install that tag, and how to turn publishing back on, is in
 [docs/releasing.md](docs/releasing.md).
 
 ## Code of conduct
