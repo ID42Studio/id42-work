@@ -5,9 +5,10 @@
 A lightweight Python SDK for reliable, governed execution of work by software systems
 and AI agents.
 
-> **Status: 0.1.0 release candidate, pre-alpha.** `SqliteStorage` and `PostgresStorage`
+> **Status: 0.1.0, pre-alpha.** `SqliteStorage` and `PostgresStorage`
 > survive the process; `MemoryStorage` does not. Not production-ready and not
-> enterprise-ready. The package is not yet published on PyPI. See
+> enterprise-ready. The package is not published on PyPI. Install the `v0.1.0`
+> git tag, as described under [Installation](#installation). See
 > [Project maturity](#project-maturity).
 
 ## What it does
@@ -35,24 +36,30 @@ sealed identity.
 
 ## Installation
 
-From a clone of the repository (Python 3.11+):
+Python 3.11+. The package is not published on PyPI. Install the `v0.1.0` git tag:
 
 ```bash
-pip install .
+pip install git+https://github.com/ID42Studio/id42-work@v0.1.0
 ```
 
-or, with [uv](https://docs.astral.sh/uv/), for development:
+Optional extras use the same tag. `postgres` is PostgreSQL storage, `pydantic-ai`
+is the AI-agent adapter, `mcp` is an MCP server over governed execution, and
+`web` is a loopback operator UI for approvals and reconciliation:
+
+```bash
+pip install "id42-work[postgres] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
+pip install "id42-work[pydantic-ai] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
+pip install "id42-work[mcp] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
+pip install "id42-work[web,mcp] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
+```
+
+From a clone, for development, use [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --all-extras --dev
 ```
 
-Optional extras: `postgres` (PostgreSQL storage), `pydantic-ai` (AI agents),
-`mcp` (an MCP server over governed execution) and `web` (a loopback operator UI
-for approvals and reconciliation), for example `pip install "id42-work[mcp]"`
-or `pip install "id42-work[web,mcp]"`.
-
-Once published, it will be installable with `pip install id42-work`.
+`id42-work --version` prints the installed package version.
 
 ## Minimal example
 
@@ -264,7 +271,8 @@ Details, module map and every deviation from the specification are in
 
 ## Project maturity
 
-- Version 0.1.0 release candidate, licensed Apache-2.0, maintained by ID42 Studio.
+- Version 0.1.0, pre-alpha, licensed Apache-2.0, maintained by ID42 Studio.
+  Not published on PyPI.
 - `MemoryStorage` is in-memory. `SqliteStorage` persists to a file.
   `PostgresStorage` (`id42-work[postgres]`) persists to PostgreSQL. Both resume
   after a restart, including a crash during `VALIDATING`, and a claim stops two

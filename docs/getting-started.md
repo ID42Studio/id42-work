@@ -2,13 +2,17 @@
 
 ## Install
 
-The package is not yet published on PyPI. Install it from a clone (Python 3.11+):
+The package is not published on PyPI. Install the `v0.1.0` git tag (Python 3.11+):
 
 ```bash
-pip install .
+pip install git+https://github.com/ID42Studio/id42-work@v0.1.0
 ```
 
-For development, use [uv](https://docs.astral.sh/uv/):
+Extras use the same tag, for example
+`pip install "id42-work[mcp] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"`.
+`id42-work --version` prints the installed package version.
+
+For development, from a clone, use [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --all-extras --dev

@@ -4,7 +4,7 @@ This document describes how the implementation maps to the engineering specifica
 (`SPEC.md` at the repository root, v0.1.1) and records every deviation or refinement, as the
 specification requires (section 5 and 26).
 
-## Module map (0.1.0rc2)
+## Module map (0.1.0)
 
 | Module | Contents |
 |---|---|
@@ -39,7 +39,7 @@ specification requires (section 5 and 26).
 | `id42_work.storage.codec` | JSON round-trip for records, inputs and outcome models (internal) |
 | `id42_work.agents` | Framework-neutral agent tools: `agent_tools`, `tool_action_id`, `to_params`, `call_tool` |
 | `id42_work.integrations.pydantic_ai` | `capability_toolset`, `capability_tools`, `RecordedModel` (extra `pydantic-ai`) |
-| `id42_work.cli` | `id42-work` command. `mcp serve`, `approvals` and `reconcile` load the MCP extra. `web serve` loads the web extra and the MCP extra |
+| `id42_work.cli` | `id42-work` command. `--version` prints the package version. `mcp serve`, `approvals` and `reconcile` load the MCP extra. `web serve` loads the web extra and the MCP extra |
 | `id42_work.mcp` | `WorkMcpServer` (extra `mcp`): tools and resources over `WorkRunner` |
 | `id42_work.web` | Operator UI (extra `web`): server-rendered approvals and reconciliation on the consoles |
 | `id42_work.testing` | `FakeOdooProvider`, `ManualClock`; `testing.contract.StorageContractSuite` (needs pytest) |

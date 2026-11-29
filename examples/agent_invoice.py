@@ -12,7 +12,10 @@ The model here is scripted so the example runs offline, without an API key. With
 model, replace ``FunctionModel(ScriptedBillModel())`` by a model name such as
 ``"anthropic:claude-sonnet-5-5"`` and install the provider's PydanticAI extra.
 
-Run: python examples/agent_invoice.py   (needs: pip install "id42-work[pydantic-ai]")
+Run ``python examples/agent_invoice.py``. That needs the ``pydantic-ai`` extra from
+the ``v0.1.0`` git tag::
+
+    pip install "id42-work[pydantic-ai] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
 """
 
 import asyncio

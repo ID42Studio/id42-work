@@ -11,6 +11,7 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
+from id42_work import __version__
 from id42_work.approvals.commands import format_decision
 from id42_work.approvals.console import ApprovalResumeError
 from id42_work.exceptions import WorkError
@@ -27,6 +28,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """Parser for ``id42-work``. Subcommands that need an extra import it themselves."""
     parser = argparse.ArgumentParser(prog="id42-work")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     mcp = commands.add_parser("mcp", help="Model Context Protocol")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)

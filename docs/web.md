@@ -8,7 +8,7 @@ reconciliation service itself, and it does not add a tool to the
 [MCP server](mcp.md).
 
 ```bash
-pip install "id42-work[web,mcp]"
+pip install "id42-work[web,mcp] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
 ```
 
 The `web` extra is Starlette, Jinja2 and uvicorn. The command also needs the
