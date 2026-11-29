@@ -6,15 +6,24 @@ Version 0.1.0 is not published on PyPI. Install that tag from GitHub:
 pip install git+https://github.com/ID42Studio/id42-work@v0.1.0
 ```
 
+PyPI publishing is paused. Creating a version tag or a GitHub release does not
+run the publish workflow and does not upload. Released versions are installed
+from git tags.
+
 The workflow
 [`.github/workflows/publish.yml`](https://github.com/ID42Studio/id42-work/blob/main/.github/workflows/publish.yml)
-can upload a later build with PyPI trusted publishing (OIDC). It stores no token
-and no password. It is not how 0.1.0 is distributed: this release is the git tag
-above, and nothing is uploaded. A version tag would publish to PyPI. A manual run
-publishes only to TestPyPI.
+can still be run by hand. A manual run builds the package and uploads only to
+TestPyPI. It stores no token and no password. The PyPI job is guarded so it
+does not run.
 
-Do this once, before the first upload. Repeat it only if the repository, the
-workflow file or the environment name changes.
+To publish to PyPI again, edit that workflow: restore the `push` trigger for
+tags matching `v[0-9]*`, and set the `publish` job condition back to
+`github.event_name == 'push'`. The build steps already refuse a tag whose name
+is not `v` plus the version in `pyproject.toml`. Upload stays trusted publishing
+(OIDC).
+
+Do the publisher setup below once, before the first upload. Repeat it only if
+the repository, the workflow file or the environment name changes.
 
 ## GitHub environments
 
@@ -22,12 +31,13 @@ In the repository settings, create two environments. Add no secrets to either.
 
 | Environment | Used when | Must allow |
 |---|---|---|
-| `pypi` | a version tag is pushed | tags matching `v[0-9]*` (for example `v0.1.0`) |
+| `pypi` | publishing has been re-enabled and a version tag is pushed | tags matching `v[0-9]*` (for example `v0.1.0`) |
 | `testpypi` | someone runs the workflow by hand | the branch you will run from, usually `main` |
 
-A rule that allows only the `main` branch blocks a tag. The deployment ref of a
-tag push is the tag, not `main`. Required reviewers are optional. They delay the
-upload until someone approves the deployment; they are not a credential.
+While publishing is paused, nothing deploys to `pypi`. After the tag trigger is
+restored, a rule that allows only the `main` branch blocks a tag. The deployment
+ref of a tag push is the tag, not `main`. Required reviewers are optional. They
+delay the upload until someone approves the deployment; they are not a credential.
 
 ## Trusted publisher on PyPI
 
@@ -57,9 +67,10 @@ Again, no API token. A publisher configured on PyPI is not valid on TestPyPI.
 
 ## Publish to PyPI
 
-These steps are the upload procedure. They are not how 0.1.0 is released: that
-version is installed from the git tag at the top of this page, and it is not
-uploaded.
+These steps are the upload procedure after publishing is re-enabled. They are
+not how a release is cut today, and they are not how 0.1.0 is distributed. That
+version is installed from the git tag at the top of this page. Pushing the tag
+does not upload.
 
 1. On `main`, set `project.version` in `pyproject.toml` to the release, and keep
    `uv.lock` in step (`uv lock`). `__version__` is read from that metadata.
@@ -73,14 +84,15 @@ uploaded.
    git push origin "v${version}"
    ```
 
-5. The Publish workflow runs. It installs the locked dependencies, runs the
-   tests, refuses the tag unless it equals `v` plus the version in
-   `pyproject.toml`, builds the sdist and the wheel, and uploads them from the
-   `pypi` environment.
+5. With the tag trigger restored, the Publish workflow runs. It installs the
+   locked dependencies, runs the tests, refuses the tag unless it equals `v`
+   plus the version in `pyproject.toml`, builds the sdist and the wheel, and
+   uploads them from the `pypi` environment.
 6. Confirm the version on [pypi.org/p/id42-work](https://pypi.org/p/id42-work).
    The project page lists the files and the version. Install it in a clean
    environment and check `id42_work.__version__`.
 
+Until the tag trigger is restored, pushing a tag does not start the workflow.
 A tag whose name is not `v` plus the version in that commit fails the check and
 does not upload. If the workflow runs again for a version already on PyPI, the
 upload fails: PyPI rejects a file that is already there.
