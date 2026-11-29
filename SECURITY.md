@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Only the latest `0.x` release receives security fixes. Version 0.1.0 is a pre-alpha
-release candidate: read [docs/security.md](docs/security.md) for its guarantees and
+Only the latest `0.x` release receives security fixes. Version 0.1.0 is pre-alpha:
+read [docs/security.md](docs/security.md) for its guarantees and
 documented limitations before using it near real systems.
 
 ## Reporting a vulnerability

@@ -7,9 +7,65 @@ the public API; breaking changes are listed explicitly.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
+First 0.1.0 release. Pre-alpha. Not published on PyPI. Install the git tag
+`v0.1.0`:
+
+```bash
+pip install git+https://github.com/ID42Studio/id42-work@v0.1.0
+```
+
+This version is the SDK as it stands today. The bullets below are what landed
+after 0.1.0rc2; the release-candidate sections record the earlier slices.
+
+- **Work runner.** `WorkRunner` runs a versioned `Work` through a host executor.
+  `PolicyEngine` denies by default, intersects capabilities and takes the lower
+  autonomy. `StaticPolicyResolver` maps `(work_id, version)` to a policy.
+  Completed actions are journaled and replayed on resume. Idempotency is scoped
+  by tenant, work, version and key. An execution is `COMPLETED` only after its
+  output passes validators. Events are structured and redacted, and evidence is
+  stored.
+- **Capabilities and executors.** An executor reaches an external system only
+  through `context.invoke`, with a stable `action_id`. Providers declare whether
+  a capability has a side effect. `context.record` journals a non-deterministic
+  computation and replays it. `id42_work.agents` exposes granted capabilities as
+  model tools, and the `pydantic-ai` extra adds `capability_toolset` and
+  `RecordedModel`.
+- **Approvals.** A gate suspends the execution until a reviewer approves that
+  exact parameter digest. The reviewer is a sealed actor in the same tenant,
+  holds the reviewer grant, and cannot be the execution's actor.
+  `id42-work approvals` records the decision and can resume as the factory's
+  host actor. Rejection ends the execution `REJECTED`.
+- **Reconciliation.** A capability call left in flight becomes `UNCERTAIN`. The
+  execution ends `FAILED` with `requires_reconciliation` and the provider is not
+  called again. A provider may probe by operation id. An operator settles the
+  call with `id42-work reconcile` (`applied`, `not-applied`, `abandon`) or the
+  loopback operator UI. An `applied` result is validated before the journal
+  changes, as the value replay returns from the uncertain call. When the
+  capability declares `result_model`, the value must match that model. The
+  executor is then run again with that value in place of the call, without
+  writing and without calling the provider, and the mapped output must match
+  the work output model. A mismatch names the problem, leaves the call
+  `UNCERTAIN`, and `id42-work reconcile applied` exits with status 1. The
+  operator UI shows the error and does not change the execution. A result that
+  passes is stored as supplied. A provider probe is not checked this way.
+- **Storage.** `MemoryStorage` keeps state in the process. `SqliteStorage` persists
+  the same records in one SQLite file, migrates its schema on open, and takes a
+  resume lease. `PostgresStorage` (`id42-work[postgres]`) persists them in
+  PostgreSQL and holds a session advisory lock for the resume claim. Both
+  durable backends resume after a crash, including a crash during `VALIDATING`.
+- **Command line and docs.** `id42-work` serves MCP (`mcp serve`), decides
+  approvals, reconciles uncertain calls and serves the operator UI
+  (`web serve`). `id42-work --version` prints the package version. The docs
+  under `docs/` cover getting started, the concepts, storage, agents, MCP, the
+  operator UI, security and the architecture.
+
 ### Added
 
-- Operator Web UI: optional extra `web` (`pip install "id42-work[web,mcp]"`).
+- `id42-work --version` prints the package version read from the installed metadata.
+- Operator Web UI: optional extra `web` (install `id42-work[web,mcp]` from the
+  `v0.1.0` git tag).
   `id42-work web serve --factory module:callable` lists pending approvals and
   uncertain capability calls and shows the same redacted fields as the CLI.
   Approve, reject, applied, not-applied and abandon call `ApprovalConsole` and
@@ -61,8 +117,9 @@ the public API; breaking changes are listed explicitly.
   on `APPROVAL_DECISION` evidence. `--resume` continues the execution as the
   factory's host actor. Rejection ends the execution `REJECTED`. The MCP server
   still has no approve or reject tool. See `docs/concepts/approval.md`.
-- MCP server: optional extra `mcp` (`pip install "id42-work[mcp]"`). `id42_work.mcp`
-  serves governed execution to MCP clients over stdio, or over streamable HTTP on
+- MCP server: optional extra `mcp` (install `id42-work[mcp]` from the `v0.1.0`
+  git tag). `id42_work.mcp` serves governed execution to MCP clients over stdio,
+  or over streamable HTTP on
   `127.0.0.1`. Tools start, inspect, resume, list and cancel executions of
   registered works. Resources expose the journal, events, evidence and approvals.
   The client cannot pass an actor, a grant or an approval decision. Policies,
@@ -145,6 +202,9 @@ the public API; breaking changes are listed explicitly.
 
 ### Documentation
 
+- Installation instructions use the git tag
+  `git+https://github.com/ID42Studio/id42-work@v0.1.0`. They do not describe a
+  PyPI release.
 - `docs/storage.md` describes the backends, configuration, migrations, the resume
   claim and the limits. Architecture deviations D31, D42, D43 and D48 record the
   adapters, the claim and crash recovery, including a crash during `VALIDATING`.

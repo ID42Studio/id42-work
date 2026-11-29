@@ -1,8 +1,16 @@
 # Releasing
 
-Publication uses PyPI trusted publishing (OIDC). The workflow
+Version 0.1.0 is not published on PyPI. Install that tag from GitHub:
+
+```bash
+pip install git+https://github.com/ID42Studio/id42-work@v0.1.0
+```
+
+The workflow
 [`.github/workflows/publish.yml`](https://github.com/ID42Studio/id42-work/blob/main/.github/workflows/publish.yml)
-stores no token and no password. A version tag publishes to PyPI. A manual run
+can upload a later build with PyPI trusted publishing (OIDC). It stores no token
+and no password. It is not how 0.1.0 is distributed: this release is the git tag
+above, and nothing is uploaded. A version tag would publish to PyPI. A manual run
 publishes only to TestPyPI.
 
 Do this once, before the first upload. Repeat it only if the repository, the
@@ -14,7 +22,7 @@ In the repository settings, create two environments. Add no secrets to either.
 
 | Environment | Used when | Must allow |
 |---|---|---|
-| `pypi` | a version tag is pushed | tags matching `v[0-9]*` (for example `v0.1.0rc2`) |
+| `pypi` | a version tag is pushed | tags matching `v[0-9]*` (for example `v0.1.0`) |
 | `testpypi` | someone runs the workflow by hand | the branch you will run from, usually `main` |
 
 A rule that allows only the `main` branch blocks a tag. The deployment ref of a
@@ -49,6 +57,10 @@ Again, no API token. A publisher configured on PyPI is not valid on TestPyPI.
 
 ## Publish to PyPI
 
+These steps are the upload procedure. They are not how 0.1.0 is released: that
+version is installed from the git tag at the top of this page, and it is not
+uploaded.
+
 1. On `main`, set `project.version` in `pyproject.toml` to the release, and keep
    `uv.lock` in step (`uv lock`). `__version__` is read from that metadata.
 2. Move the `[Unreleased]` entries in `CHANGELOG.md` to a section
@@ -57,8 +69,8 @@ Again, no API token. A publisher configured on PyPI is not valid on TestPyPI.
 4. Tag that commit. The tag is `v` plus the version, with no extra suffix:
 
    ```bash
-   git tag v0.1.0rc2
-   git push origin v0.1.0rc2
+   git tag "v${version}"
+   git push origin "v${version}"
    ```
 
 5. The Publish workflow runs. It installs the locked dependencies, runs the

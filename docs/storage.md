@@ -52,7 +52,7 @@ assert storage.path == "work.sqlite"
 ## Opening PostgreSQL
 
 ```bash
-pip install 'id42-work[postgres]'
+pip install "id42-work[postgres] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
 ```
 
 ```python

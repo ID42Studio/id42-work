@@ -17,8 +17,8 @@ enforces it at run time:
 
 Core principle: **autonomy is a permission, not a capability.**
 
-!!! warning "Release candidate"
-    Version 0.1.0 is a pre-alpha release candidate. `MemoryStorage` is in-memory.
+!!! warning "Pre-alpha"
+    Version 0.1.0 is pre-alpha. `MemoryStorage` is in-memory.
     `SqliteStorage` and `PostgresStorage` persist executions and can resume after a
     restart, including a crash during `VALIDATING`. A resume claim stops two live
     processes from driving the same execution. Authority keys stay in memory

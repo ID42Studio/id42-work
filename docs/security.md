@@ -1,7 +1,7 @@
 # Security
 
 This page states what the SDK guarantees, what it cannot guarantee, and what was
-reviewed for the 0.1.0 release candidate. Read it before connecting the SDK to systems
+reviewed for 0.1.0rc2. Read it before connecting the SDK to systems
 that move money or data.
 
 ## Threat model

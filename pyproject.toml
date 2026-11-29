@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "id42-work"
-version = "0.1.0rc2"
+version = "0.1.0"
 description = "Define work. Govern execution. Verify outcomes. A lightweight SDK for governed execution of work by software systems and AI agents."
 readme = "README.md"
 license = "Apache-2.0"

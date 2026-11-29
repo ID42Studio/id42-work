@@ -7,7 +7,7 @@ or an approval, and it cannot call a capability except by running a registered
 executor.
 
 ```bash
-pip install "id42-work[mcp]"
+pip install "id42-work[mcp] @ git+https://github.com/ID42Studio/id42-work@v0.1.0"
 ```
 
 The core package does not depend on the MCP SDK. `import id42_work` succeeds
